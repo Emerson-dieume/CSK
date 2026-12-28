@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CSK - Gestion</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#f2f4f7;color:#1d2433}
+header{background:#14418b;color:#fff;padding:16px}
+header h1{margin:0;font-size:1.2rem}
+main{max-width:600px;margin:auto;padding:12px}
+section{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px}
+input,select,button{width:100%;font-size:1rem;padding:12px;margin-top:8px;border:1px solid #c5ccd8;border-radius:8px;background:#fff;color:inherit}
+button{background:#14418b;color:#fff;border:0}
+li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #eee;flex-wrap:wrap}
+ul{list-style:none;padding:0;margin:8px 0 0}
+li button{width:auto;margin:0;padding:8px 10px;font-size:.85rem}
+li .del{background:#b3261e}
+</style>
+</head>
+<body>
+<header><h1>Complexe Scolaire Kiluwe</h1></header>
+<main>
+<section>
+  <b id="titre">Inscrire un élève</b>
+  <form id="form">
+    <input id="nom" placeholder="Nom, postnom et prénom" required>
+    <select id="sexe" required><option value="">Sexe</option><option>M</option><option>F</option></select>
+    <select id="classe" required></select>
+    <button id="valider">Enregistrer</button>
+  </form>
+</section>
+<section>
+  <b id="total"></b>
+  <select id="filtre"></select>
+  <input id="recherche" placeholder="Rechercher un nom">
+  <ul id="liste"></ul>
+</section>
+<section>
+  <b>Frais scolaires : montant annuel par classe</b>
+  <select id="tclasse"></select>
+  <input id="tmontant" type="number" min="0" step="any" inputmode="decimal" placeholder="Montant annuel">
+  <select id="devise"><option>USD</option><option>CDF</option></select>
+  <button id="tvalider">Enregistrer le montant</button>
+</section>
+<section>
+  <b>Sauvegarde</b>
+  <button id="exporter">Télécharger la sauvegarde</button>
+  <label>Restaurer une sauvegarde<input type="file" id="importer" accept=".json"></label>
+</section>
+</main>
+<script>
+// Modifie cette liste selon les classes de l'école
+const CLASSES = ["1ère Maternelle","2ème Maternelle","3ème Maternelle",
+"1ère Primaire","2ème Primaire","3ème Primaire","4ème Primaire","5ème Primaire","6ème Primaire",
+"7ème","8ème",
+...["Agriculture","Secrétariat","Bâtiment","Pédagogie","Sociale"]
+  .flatMap(o => ["1ère","2ème","3ème","4ème"].map(n => n + " " + o))];
+
+const $ = id => document.getElementById(id);
+let eleves = [];
+try { eleves = JSON.parse(localStorage.getItem("csk_eleves")) || []; } catch (e) {}
+let enEdition = null;
+let frais = { devise: "USD", tarifs: {} };
+try { frais = JSON.parse(localStorage.getItem("csk_frais")) || frais; } catch (e) {}
+const argent = n => `${Math.round(n * 100) / 100} ${frais.devise}`;
+const paye = e => (e.paiements || []).reduce((s, p) => s + p.montant, 0);
+
+const options = debut => [new Option(debut, ""), ...CLASSES.map(c => new Option(c, c))];
+$("classe").append(...options("Classe"));
+$("filtre").append(...options("Toutes les classes"));
+
+function sauver() {
+  try { localStorage.setItem("csk_eleves", JSON.stringify(eleves));
+        localStorage.setItem("csk_frais", JSON.stringify(frais)); }
+  catch (e) { alert("Impossible d'enregistrer sur ce téléphone."); }
+}
+
+function bouton(texte, classe, action) {
+  const b = document.createElement("button");
+  b.textContent = texte; b.className = classe; b.onclick = action;
+  return b;
+}
+
+function afficher() {
+  const f = $("filtre").value, r = $("recherche").value.toLowerCase();
+  const vus = eleves.filter(e => (!f || e.classe === f) && e.nom.toLowerCase().includes(r))
+                    .sort((a, b) => a.nom.localeCompare(b.nom));
+  $("total").textContent = `Élèves : ${vus.length} (F : ${vus.filter(e => e.sexe === "F").length})`;
+  $("total").textContent += ` - Encaissé : ${argent(vus.reduce((s, e) => s + paye(e), 0))}`;
+  $("liste").replaceChildren(...vus.map(e => {
+    const li = document.createElement("li"), s = document.createElement("span"), actions = document.createElement("span");
+    s.textContent = `${e.nom} (${e.sexe}) - ${e.classe}`;
+    actions.style.whiteSpace = "nowrap";
+    actions.append(
+      bouton("Modifier", "", () => {
+        enEdition = e.id;
+        $("nom").value = e.nom; $("sexe").value = e.sexe; $("classe").value = e.classe;
+        $("titre").textContent = "Modifier l'élève"; scrollTo(0, 0);
+      }),
+      " ",
+      bouton("Suppr.", "del", () => {
+        if (!confirm("Supprimer " + e.nom + " et ses paiements ?")) return;
+        eleves = eleves.filter(x => x.id !== e.id); sauver(); afficher();
+      }));
+    const du = frais.tarifs[e.classe], p = paye(e), info = document.createElement("small");
+    info.style.width = "100%";
+    info.textContent = `Payé : ${argent(p)}` + (du === undefined ? " (montant de la classe non fixé)" : ` / ${argent(du)} - Reste : ${argent(du - p)}`);
+    actions.prepend(
+      bouton("Payer", "", () => {
+        const v = prompt(`Montant payé par ${e.nom} (${frais.devise}) :`);
+        if (v === null) return;
+        const montant = Number(v.replace(",", "."));
+        if (!(montant > 0) || !isFinite(montant)) return alert("Montant non valide.");
+        e.paiements = [...(e.paiements || []), { date: new Date().toLocaleDateString("fr-FR"), montant }];
+        sauver(); afficher();
+      }), " ",
+      bouton("Reçus", "", () => {
+        const l = e.paiements || [];
+        if (!l.length) return alert("Aucun paiement.");
+        const texte = l.map(x => `${x.date} : ${argent(x.montant)}`).join("\n");
+        if (confirm(texte + "\n\nAnnuler le DERNIER paiement ? (OK = oui)") && confirm("Confirmer l'annulation ?")) {
+          e.paiements = l.slice(0, -1); sauver(); afficher();
+        }
+      }), " ");
+    li.append(s, actions, info);
+    return li;
+  }));
+}
+
+$("form").onsubmit = ev => {
+  ev.preventDefault();
+  const fiche = { id: enEdition || Date.now(), nom: $("nom").value.trim(), sexe: $("sexe").value, classe: $("classe").value };
+  if (!fiche.nom) return;
+  const ancien = eleves.find(e => e.id === fiche.id);
+  eleves = eleves.filter(e => e.id !== fiche.id).concat({ ...ancien, ...fiche });
+  enEdition = null; $("titre").textContent = "Inscrire un élève";
+  $("nom").value = ""; $("sexe").value = "";
+  sauver(); afficher();
+};
+$("tclasse").append(...options("Classe"));
+$("devise").value = frais.devise;
+$("tclasse").onchange = () => { $("tmontant").value = frais.tarifs[$("tclasse").value] ?? ""; };
+$("devise").onchange = () => { frais.devise = $("devise").value; sauver(); afficher(); };
+$("tvalider").onclick = () => {
+  const c = $("tclasse").value, v = $("tmontant").value;
+  if (!c || v === "" || Number(v) < 0) return alert("Choisis la classe et le montant.");
+  frais.tarifs[c] = Number(v); sauver(); afficher();
+  alert(`${c} : ${argent(Number(v))} enregistré.`);
+};
+$("filtre").onchange = $("recherche").oninput = afficher;
+
+$("exporter").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ eleves, frais })], { type: "application/json" }));
+  a.download = "sauvegarde-csk.json";
+  a.click();
+};
+$("importer").onchange = async ev => {
+  try {
+    const lu = JSON.parse(await ev.target.files[0].text());
+    const d = Array.isArray(lu) ? lu : lu.eleves;
+    if (!Array.isArray(d) || !d.every(e => e && typeof e.nom === "string")) throw 0;
+    if (confirm(`Remplacer la liste par ${d.length} élève(s) ?`)) { eleves = d; frais = lu.frais || frais; $("devise").value = frais.devise; sauver(); afficher(); }
+  } catch (e) { alert("Fichier de sauvegarde non valide."); }
+  ev.target.value = "";
+};
+afficher();
+</script>
+</body>
+</html>
